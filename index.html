@@ -108,16 +108,57 @@ textarea { min-height: 90px; resize: vertical; }
 
 <body>
 <div class="container">
-  <h1>SCHOOL SMARTPASS SYSTEM</h1>
-  <p id="connection-status">Connecting to Firebase...</p>
-  
-  <div class="nav-tabs">
-    <button type="button" class="tab-btn active" data-tab="teacher">Teacher Mode</button>
-    <button type="button" class="tab-btn" data-tab="guard">Guard Mode</button>
-    <button type="button" class="tab-btn" data-tab="history">Pass History</button>
+
+  <div id="login-section">
+    <h1>SCHOOL SMARTPASS SYSTEM</h1>
+    <h2>Staff Login</h2>
+
+    <form id="login-form">
+      <div class="form-group">
+        <label for="login-email">Staff Email</label>
+        <input id="login-email" type="email" required
+          placeholder="Enter your assigned email">
+      </div>
+
+      <div class="form-group">
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" required
+          placeholder="Enter your password">
+      </div>
+
+      <button type="submit" class="action-btn" id="login-btn">
+        Log In
+      </button>
+    </form>
+
+    <p id="login-error" class="small-note"></p>
   </div>
 
-  <section id="teacher-panel" class="panel active">
+<div id="app-section" hidden>
+  <h1>SCHOOL SMARTPASS SYSTEM</h1>
+  <p id="connection-status">Connecting to Firebase...</p>
+  <p id="staff-welcome"></p>
+
+  <button id="logout-btn" type="button" class="action-btn"
+    style="background:#64748b; margin-bottom:15px;">
+    Log Out
+  </button>
+
+  <div class="nav-tabs">
+    <button type="button" class="tab-btn" data-tab="teacher">
+      Teacher Mode
+    </button>
+
+    <button type="button" class="tab-btn" data-tab="guard">
+      Guard Mode
+    </button>
+
+    <button type="button" class="tab-btn" data-tab="history">
+      Pass History
+    </button>
+  </div>  
+
+<section id="teacher-panel" class="panel active">
     <h2>Issue Digital Pass</h2>
     <form id="teacher-form">
 
@@ -192,6 +233,7 @@ textarea { min-height: 90px; resize: vertical; }
     <p id="history-count" class="small-note"></p>
     <div id="history-list"></div>
   </section>
+  </div>
 </div>
 
 <script type="module">
@@ -199,11 +241,14 @@ import { initializeApp } from
   "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
 
 import {
-  getDatabase, ref, get, set, update, remove
+  getDatabase, ref, get, set, remove
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
 
 import {
-  getAuth, signInAnonymously
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
 
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
@@ -222,6 +267,46 @@ const ONE_WEEK = 7 * 24 * 60 * 60 * 1000;
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 const auth = getAuth(app);
+
+let currentStaff = null;
+
+const loginSection = document.getElementById("login-section");
+const appSection = document.getElementById("app-section");
+
+const loginForm = document.getElementById("login-form");
+const loginError = document.getElementById("login-error");
+const loginBtn = document.getElementById("login-btn");
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  loginBtn.disabled = true;
+  loginBtn.textContent = "Logging in...";
+  loginError.textContent = "";
+
+  const email = document.getElementById("login-email").value.trim();
+  const password = document.getElementById("login-password").value;
+
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+  } catch (error) {
+    console.error("Login error:", error);
+
+    loginError.textContent =
+      "Login failed. Please check your assigned email and password.";
+  } finally {
+    loginBtn.disabled = false;
+    loginBtn.textContent = "Log In";
+  }
+});
+
+document.getElementById("logout-btn").addEventListener("click", async () => {
+  await signOut(auth);
+  currentStaff = null;
+  appSection.hidden = true;
+  loginSection.hidden = false;
+  loginForm.reset();
+});
 const passesRef = ref(db, "passes");
 
 const status = document.getElementById("connection-status");
@@ -232,18 +317,6 @@ const checkBtn = document.getElementById("check-btn");
 // Both phones sign in before reading or writing passes.
 
 
-const authReady = signInAnonymously(auth)
-  .then(() => {
-        status.textContent = "Connected to SmartPass";
-    status.style.color = "#16a34a";
-  })
-  .catch(error => {
-    console.error("Firebase sign-in error:", error);
-    status.textContent =
-      "Connection failed. Check Firebase Authentication and Database Rules.";
-    status.style.color = "#dc2626";
-    throw error;
-  });
 
 function switchTab(tab) {
   document.querySelectorAll(".tab-btn").forEach(button => {
@@ -264,6 +337,63 @@ function switchTab(tab) {
 document.querySelectorAll(".tab-btn").forEach(button => {
   button.addEventListener("click", () => switchTab(button.dataset.tab));
 });
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    currentStaff = null;
+    loginSection.hidden = false;
+    appSection.hidden = true;
+    return;
+  }
+
+  try {
+    const staffSnapshot = await get(ref(db, "staff/" + user.uid));
+
+    if (!staffSnapshot.exists()) {
+      loginError.textContent = "This account is not authorized.";
+      await signOut(auth);
+      return;
+    }
+
+    const staff = staffSnapshot.val();
+
+    if (!staff || !["teacher", "guard"].includes(staff.role)) {
+      loginError.textContent = "Invalid staff role.";
+      await signOut(auth);
+      return;
+    }
+
+    currentStaff = staff;
+
+    loginSection.hidden = true;
+    appSection.hidden = false;
+
+    document.getElementById("staff-welcome").textContent =
+      "Welcome, " + staff.name + " (" + staff.role + ")";
+
+    document.getElementById("teacher-name").value =
+      staff.role === "teacher" ? staff.name : "";
+
+    document.querySelector('[data-tab="teacher"]').hidden =
+      staff.role !== "teacher";
+
+    document.querySelector('[data-tab="guard"]').hidden =
+      staff.role !== "guard";
+
+    document.querySelector('[data-tab="history"]').hidden =
+      staff.role !== "teacher";
+
+    switchTab(staff.role);
+
+    status.textContent = "Connected to SmartPass";
+    status.style.color = "#16a34a";
+
+  } catch (error) {
+    console.error("Authentication state error:", error);
+    loginError.textContent = "Unable to load your staff account.";
+    await signOut(auth);
+  }
+}); 
 
 function makeCode() {
   const bytes = new Uint8Array(4);
@@ -324,9 +454,8 @@ document.getElementById("teacher-form").addEventListener("submit", async event =
   generateBtn.textContent = "Generating...";
 
   try {
-    await authReady;
-
-    const teacher = document.getElementById("teacher-name").value.trim();
+   
+    const teacher = currentStaff.name;
     const name = document.getElementById("student-name").value.trim();
     const section = document.getElementById("student-section").value.trim();
     const destination = document.getElementById("destination").value.trim();
@@ -347,10 +476,10 @@ validUntilDate.setHours(hour, minute, 0, 0);
 const validUntil = validUntilDate.getTime();
 
 if (validUntil <= Date.now()) {
-  alert("The expiration time must be later than the current time.");
+  alert("Please choose an expiration time later than the current time.");
+  document.getElementById("valid-until").focus();
   return;
 }
-
     const code = await createUniquePassCode();
     const now = Date.now();
 
@@ -447,7 +576,6 @@ document.getElementById("guard-form").addEventListener("submit", async event => 
   checkBtn.textContent = "Checking...";
 
   try {
-    await authReady;
 
     const code = document.getElementById("search-code")
       .value.trim().toUpperCase();
@@ -466,27 +594,15 @@ document.getElementById("guard-form").addEventListener("submit", async event => 
 
     const data = snapshot.val();
 
-const actualStart = Number.isFinite(data.validFrom)
-  ? data.validFrom
-  : data.createdAt;
-
 const actualExpiry = Number.isFinite(data.validUntil)
   ? data.validUntil
   : Number.isFinite(data.expiresAt)
     ? data.expiresAt
     : data.createdAt + ONE_WEEK;
 
-const now = Date.now();
-
-let passStatus;
-
-if (now < actualStart) {
-  passStatus = "NOT YET VALID";
-} else if (now >= actualExpiry) {
-  passStatus = "EXPIRED";
-} else {
-  passStatus = "PASS VALID";
-}
+const passStatus = Date.now() >= actualExpiry
+  ? "EXPIRED"
+  : "PASS VALID";
 
 showResult(passStatus === "PASS VALID", passStatus, [
   ["Student", data.name],
@@ -495,7 +611,6 @@ showResult(passStatus === "PASS VALID", passStatus, [
   ["Destination", data.destination],
   ["Other Reason", data.otherReason || "Not specified"],
   ["Departure Time", formatDate(data.createdAt)],
-  ["Valid From", formatDate(actualStart)],
   ["Valid Until", formatDate(actualExpiry)]
 ]);
       } catch (error) {
@@ -518,9 +633,7 @@ async function renderHistory() {
   count.textContent = "Loading history...";
 
   try {
-    await authReady;
-
-    const snapshot = await get(passesRef);
+      const snapshot = await get(passesRef);
     const allRecords = snapshot.exists() ? snapshot.val() : {};
     const records = await cleanExpiredPasses(allRecords);
 
@@ -542,25 +655,15 @@ async function renderHistory() {
 
     sorted.forEach(data => {
 
-const historyStart = Number.isFinite(data.validFrom)
-  ? data.validFrom
-  : data.createdAt;
-
 const historyExpiry = Number.isFinite(data.validUntil)
   ? data.validUntil
   : Number.isFinite(data.expiresAt)
     ? data.expiresAt
     : data.createdAt + ONE_WEEK;
 
-let passStatus;
-
-if (Date.now() < historyStart) {
-  passStatus = "NOT YET VALID";
-} else if (Date.now() >= historyExpiry) {
-  passStatus = "EXPIRED";
-} else {
-  passStatus = "VALID";
-}
+const passStatus = Date.now() >= historyExpiry
+  ? "EXPIRED"
+  : "VALID";
 
       const card = document.createElement("div");
       card.className = "pass-box";
@@ -580,7 +683,6 @@ if (Date.now() < historyStart) {
   "Destination: " + (data.destination || "") + "\n" +
   "Other reason: " + (data.otherReason || "Not specified") + "\n" +
   "Issued: " + formatDate(data.createdAt) + "\n" +
-  "Valid from: " + formatDate(historyStart) + "\n" +
   "Valid until: " + formatDate(historyExpiry);
 
       card.append(code, details);
@@ -596,12 +698,7 @@ if (Date.now() < historyStart) {
 document.getElementById("refresh-history-btn")
   .addEventListener("click", renderHistory);
 
-// Show startup errors instead of silently failing.
-authReady.catch(() => {});
 </script>
 </body>
 </html>
-
-
-
 
